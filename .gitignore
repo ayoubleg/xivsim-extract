@@ -1,0 +1,11 @@
+# Build output
+/target/
+/target-*/
+/dist/
+
+# Written next to a pack by the extractor: game files, never committed
+extracted/
+*.xpk
+
+# Local environment
+/.env

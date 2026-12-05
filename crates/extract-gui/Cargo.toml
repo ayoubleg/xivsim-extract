@@ -1,0 +1,18 @@
+[package]
+name = "xivsim-extract-gui"
+description = "Window of the extractor: pick the game folder and the packs, extract (docs/tech/extract.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xivsim-extract-gui"
+path = "src/main.rs"
+
+# egui / eframe (MIT OR Apache-2.0) with the OpenGL backend; rfd (MIT) for the system's file dialogs (xdg-portal on
+# Linux, no GTK needed).
+[dependencies]
+xivsim-extract = { path = "../extract" }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.18"
