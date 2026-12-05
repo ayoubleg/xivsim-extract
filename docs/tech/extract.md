@@ -29,19 +29,28 @@ Les détails techniques d'une erreur de lecture (sqpack, système) et les messag
 
 ## Compiler par système
 
-La fenêtre n'est livrée que sous Windows ; Linux et macOS ont la ligne de commande. Tout se compile depuis Windows par
-`tools\build-extractor.ps1`, sans autre outil que `rust-lld` (fourni avec Rust) :
+La fenêtre existe sous Windows, Linux et macOS. Windows et Linux se compilent depuis Windows par
+`tools\build-extractor.ps1` ; la fenêtre Linux passe par `cargo zigbuild` (glibc 2.31 et plus, zig installé par winget).
+La fenêtre macOS ne se lie pas depuis Windows (frameworks d'Apple) : elle se compile sur un Mac, voir plus bas.
 
 ```
-rustup target add x86_64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin
+rustup target add x86_64-unknown-linux-musl x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin
 ```
 
 | Système | Sortie dans `dist/extractor/` | Programmes | Remarques |
 |---|---|---|---|
 | Windows | `windows/` | fenêtre et ligne de commande | |
-| Linux x86_64 | `linux-x86_64/` | ligne de commande | statique (musl) |
-| macOS Apple (11+) | `macos-arm64/` | ligne de commande | signé ad hoc par l'éditeur de liens |
-| macOS Intel | `macos-x86_64/` | ligne de commande | non signé |
+| Linux x86_64 | `linux-x86_64/` | fenêtre et ligne de commande | ligne de commande statique (musl) ; fenêtre liée à glibc 2.31 et plus (zigbuild) |
+| macOS Apple (11+) | `macos-arm64/` | fenêtre et ligne de commande | signé ad hoc par l'éditeur de liens ; fenêtre compilée sur Mac |
+| macOS Intel | `macos-x86_64/` | fenêtre et ligne de commande | non signé ; fenêtre compilée sur Mac |
+
+Fenêtre macOS, sur un Mac dans le dépôt, puis copie de `xivsim-extract-gui` dans `macos-arm64/` et `macos-x86_64/` :
+
+```
+cargo build --release -p xivsim-extract-gui --target aarch64-apple-darwin --target x86_64-apple-darwin
+```
+
+Si `zig.exe` est introuvable, `build-extractor.ps1` saute la fenêtre Linux et l'annonce ; la ligne de commande est faite.
 
 Pour macOS, `tools/macos-stub` remplace le SDK d'Apple : la liste des fonctions de `libSystem`, seule bibliothèque que
 l'extracteur appelle. Un « undefined symbol » à l'édition de liens = ajouter le nom dans `libSystem.tbd`. Une dépendance qui

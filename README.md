@@ -16,7 +16,16 @@ Depends on the `xivsim-pack` and `xivsim-sim-core` crates of the xivsim reposito
 cargo build --release -p xivsim-extract -p xivsim-extract-gui
 ```
 
-`tools/build-extractor.ps1` builds the release binaries for Windows, Linux (static) and macOS from a Windows machine.
+`tools/build-extractor.ps1` builds the release binaries from a Windows machine: Windows and Linux (command line and
+window), macOS (command line only).
+
+On a Mac, one script builds the command line and the window for Apple Silicon and Intel into `dist/extractor/`:
+
+```sh
+xcode-select --install                               # once
+brew install rustup && rustup default stable         # once (or https://rustup.rs)
+sh tools/build-extractor-macos.sh
+```
 
 ## Related repositories
 
