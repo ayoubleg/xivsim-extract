@@ -5,8 +5,10 @@
 //! The game may be newer than the one the pack was built with: a file whose bytes differ from the recorded SHA-256 is
 //! extracted all the same and only reported; a file the game no longer has is reported and the rest is extracted.
 
+pub mod chara_overlay;
 pub mod i18n;
 pub mod locate;
+pub mod overlay;
 pub mod sqpack;
 
 use std::path::{Path, PathBuf};
@@ -248,7 +250,7 @@ fn ask_game(first_error: &str) -> Option<Game> {
         if path.is_empty() {
             return None;
         }
-        match Game::open(Some(Path::new(path))) {
+        match Game::open_plain(Some(Path::new(path))) {
             Ok(g) => return Some(g),
             Err(e) => eprintln!("{e}"),
         }
@@ -309,6 +311,10 @@ pub fn default_packs() -> Vec<PathBuf> {
 
 /// The whole command (`xivsim-extract`, `xivsim-cli pack extract`): parses `args`, prints, returns the exit code.
 pub fn run(args: &[String]) -> i32 {
+    // the sub-command that builds the local `chara_8.0` pack (docs/tech/chara-overlay.md)
+    if args.first().map(String::as_str) == Some("chara-overlay") {
+        return chara_overlay::run(&args[1..]);
+    }
     // the language first: every other message, the help included, is written in it
     if let Some(i) = args.iter().position(|a| a == "--lang") {
         if let Some(v) = args.get(i + 1) {
@@ -350,7 +356,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let given = game.is_some();
-    let game = match Game::open(game.as_deref()) {
+    let game = match Game::open_plain(game.as_deref()) {
         Ok(g) => g,
         // not found by itself: ask, when someone can answer
         Err(e) => match (!given).then(|| ask_game(&e)).flatten() {

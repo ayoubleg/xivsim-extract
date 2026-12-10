@@ -107,7 +107,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, ctx) = (progress.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let out: Outcome = match Game::open(Some(&root)) {
+            let out: Outcome = match Game::open_plain(Some(&root)) {
                 Ok(game) => packs.into_iter().map(|path| (path.clone(), extract_pack(&game, &path, None, default_threads(), &p))).collect(),
                 Err(e) => vec![(root, Err(e))],
             };

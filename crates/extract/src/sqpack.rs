@@ -6,7 +6,8 @@
 //!   (`ex1`..., else the base game), which name the files `<sqpack>/<ffxiv|exN>/CCEEnn.win32.index` (`nn` = chunk);
 //! - `.index`: a 0x400 header, then the index header whose first segment is a table of 16-byte entries: hash of the
 //!   file name (low 32 bits) and of its folder (high 32 bits), then `data`; `.index2`: 8-byte entries keyed by the hash
-//!   of the whole path. The hash is CRC-32 without the final inversion, over the lower-case text;
+//!   of the whole path. The hash is CRC-32 without the final inversion, over the lower-case text. `.index` may be
+//!   absent (8.0 benchmark): the `.index2` alone then finds files;
 //! - `data`: bit 0 = the hash collides (look in `.index2`), bits 1-3 = number of the `.datN` file, the rest * 8 = offset;
 //! - at that offset: an entry header (size, type, raw size, block count), block tables, then blocks. A block is a
 //!   16-byte header and raw deflate data, or stored bytes when its compressed size is 32000;
@@ -106,10 +107,15 @@ impl Chunk {
     fn load(stem: PathBuf) -> Result<Chunk, ReadError> {
         let with = |ext: &str| PathBuf::from(format!("{}.{ext}", stem.display()));
         let mut c = Chunk { stem: stem.clone(), by_folder_file: HashMap::new(), by_path: HashMap::new() };
-        let t = read_table(&with("index"), 16)?;
-        c.by_folder_file.reserve(t.len() / 16);
-        for e in t.chunks_exact(16) {
-            c.by_folder_file.insert(u64::from_le_bytes(e[..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()));
+        // `.index` is optional: some installations (the 8.0 benchmark) ship `.index2` only, and the lookup by whole
+        // path is then the only one
+        let i1 = with("index");
+        if i1.is_file() {
+            let t = read_table(&i1, 16)?;
+            c.by_folder_file.reserve(t.len() / 16);
+            for e in t.chunks_exact(16) {
+                c.by_folder_file.insert(u64::from_le_bytes(e[..8].try_into().unwrap()), u32::from_le_bytes(e[8..12].try_into().unwrap()));
+            }
         }
         let i2 = with("index2");
         if i2.is_file() {
@@ -139,12 +145,25 @@ pub struct SqPack {
     root: PathBuf,
     chunks: Mutex<HashMap<(u8, u8), Arc<Vec<Chunk>>>>,
     dats: Mutex<HashMap<PathBuf, Arc<File>>>,
+    /// files laid over this installation, asked first (docs/tech/chara-import.md section 20.5)
+    overlay: Option<Box<crate::overlay::Overlay>>,
 }
 
 impl SqPack {
     /// `root` is the `sqpack` folder (the one that holds `ffxiv/`).
     pub fn open(root: &Path) -> SqPack {
-        SqPack { root: root.to_path_buf(), chunks: Mutex::default(), dats: Mutex::default() }
+        SqPack { root: root.to_path_buf(), chunks: Mutex::default(), dats: Mutex::default(), overlay: None }
+    }
+
+    /// The same installation with `overlay` laid over it: a file the overlay has is read from it, the others from the installation.
+    pub fn with_overlay(mut self, overlay: crate::overlay::Overlay) -> SqPack {
+        self.overlay = Some(Box::new(overlay));
+        self
+    }
+
+    /// Whether an overlay is laid over this installation.
+    pub fn has_overlay(&self) -> bool {
+        self.overlay.is_some()
     }
 
     fn chunks(&self, cat: u8, ex: u8) -> Result<Arc<Vec<Chunk>>, ReadError> {
@@ -154,12 +173,17 @@ impl SqPack {
         }
         let repo = self.root.join(if ex == 0 { "ffxiv".to_string() } else { format!("ex{ex}") });
         let mut v = Vec::new();
+        // A chunk exists when it has an `.index` or an `.index2`. All 256 numbers are tried: a partial installation
+        // (the benchmark has chunk 08 of `bg/ex5` without 00..07) has gaps. Files with another suffix between
+        // `win32` and the extension (`020601.win32.d.index2` in the benchmark) are not chunks of this scheme and are
+        // never opened: they repeat most of the paths of the plain chunk with other contents, and which of the two
+        // the game prefers is not established.
         for n in 0..=255u8 {
             let stem = repo.join(format!("{cat:02x}{ex:02x}{n:02x}.win32"));
-            if !PathBuf::from(format!("{}.index", stem.display())).is_file() {
-                break;
+            let has = |ext: &str| PathBuf::from(format!("{}.{ext}", stem.display())).is_file();
+            if has("index") || has("index2") {
+                v.push(Chunk::load(stem)?);
             }
-            v.push(Chunk::load(stem)?);
         }
         let v = Arc::new(v);
         m.insert((cat, ex), v.clone());
@@ -176,9 +200,26 @@ impl SqPack {
         Ok(f)
     }
 
+    /// Whether the game has a file at `path` (index lookup only, nothing is read).
+    pub fn exists(&self, path: &str) -> bool {
+        let path = path.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+        if self.overlay.as_ref().is_some_and(|o| o.exists(&path)) {
+            return true;
+        }
+        let Some(cat) = category(&path) else { return false };
+        let Ok(chunks) = self.chunks(cat, expansion(&path)) else { return false };
+        chunks.iter().any(|c| c.find(&path).is_some())
+    }
+
     /// Logical bytes of the file at `path` (a game path, any case).
     pub fn read(&self, path: &str) -> Result<Vec<u8>, ReadError> {
         let path = path.replace('\\', "/").trim_start_matches('/').to_ascii_lowercase();
+        if let Some(o) = &self.overlay {
+            match o.read(&path) {
+                Err(ReadError::NotFound) => {}
+                r => return r,
+            }
+        }
         let cat = category(&path).ok_or_else(|| ReadError::BadPath(format!("{path}: unknown game folder")))?;
         let chunks = self.chunks(cat, expansion(&path))?;
         for c in chunks.iter() {
@@ -359,5 +400,105 @@ mod tests {
     fn hash_is_crc32_without_final_inversion() {
         assert_eq!(hash(""), 0xFFFF_FFFF);
         assert_eq!(hash("a"), !crc32fast::hash(b"a"));
+    }
+
+    /// An index file of the given table (`entry` bytes per row), shaped as `read_table` expects.
+    fn index_file(rows: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[..6].copy_from_slice(b"SqPack");
+        b[0x0C..0x10].copy_from_slice(&0x400u32.to_le_bytes());
+        let body: Vec<u8> = rows.concat();
+        // the index header sits at 0x400; its first segment says where the table is and how long
+        b.resize(0x800, 0);
+        b[0x408..0x40C].copy_from_slice(&0x800u32.to_le_bytes());
+        b[0x40C..0x410].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        b.extend(body);
+        b
+    }
+
+    /// A one-block stored entry of type 2 holding `payload`.
+    fn stored_entry(payload: &[u8]) -> Vec<u8> {
+        let mut e = Vec::new();
+        for v in [32u32, 2, payload.len() as u32, 0, 0, 1] {
+            e.extend(v.to_le_bytes());
+        }
+        e.extend(0u32.to_le_bytes()); // block offset, from the end of the entry header
+        e.extend((16 + payload.len() as u32).to_le_bytes());
+        for v in [16u32, 0, 32000, payload.len() as u32] {
+            e.extend(v.to_le_bytes());
+        }
+        e.extend(payload);
+        e
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("xivsim-sqpack-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A chunk with `.index2` and `.dat0` only (no `.index`), another chunk number with a gap before it, and a
+    /// `.d` pair that must stay unread: the file is found by the whole-path table alone.
+    #[test]
+    fn reads_a_chunk_with_index2_only() {
+        let root = scratch("index2");
+        let repo = root.join("ffxiv");
+        std::fs::create_dir_all(&repo).unwrap();
+        let path = "chara/xls/charamake/test.cmp";
+        let entry = stored_entry(b"hello index2");
+        // the entry sits at 0x800 in the .dat0; the data word is offset / 8 (a multiple of 16 here), dat 0, no synonym
+        let mut dat = vec![0u8; 0x800];
+        dat.extend(&entry);
+        let mut row = hash(path).to_le_bytes().to_vec();
+        row.extend((0x800u32 / 8).to_le_bytes());
+        // chunk 03 (04 = chara, ex 00): numbers 00..02 do not exist
+        std::fs::write(repo.join("040003.win32.index2"), index_file(&[row.clone()])).unwrap();
+        std::fs::write(repo.join("040003.win32.dat0"), &dat).unwrap();
+        // a `.d` pair with the same path and other content
+        let other = stored_entry(b"not this one!");
+        let mut dat_d = vec![0u8; 0x800];
+        dat_d.extend(&other);
+        std::fs::write(repo.join("040003.win32.d.index2"), index_file(&[row])).unwrap();
+        std::fs::write(repo.join("040003.win32.d.dat0"), &dat_d).unwrap();
+
+        let sq = SqPack::open(&root);
+        assert!(sq.exists(path));
+        assert!(!sq.exists("chara/xls/charamake/other.cmp"));
+        assert_eq!(sq.read(path).unwrap(), b"hello index2");
+        assert!(matches!(sq.read("chara/xls/charamake/other.cmp"), Err(ReadError::NotFound)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A few character files of the 8.0 benchmark and the current game's: reads on both
+    /// installations (skipped without `XIVSIM_GAME_DIR` / `XIVSIM_BENCH_GAME_DIR`).
+    #[test]
+    fn character_files_read_on_the_game_and_the_8_0_benchmark() {
+        let files = [
+            ("chara/xls/charamake/human.cmp", 186_752usize),
+            ("chara/xls/bonedeformer/human.pbd", 256_228),
+            ("chara/human/c0101/skeleton/base/b0001/skl_c0101b0001.sklb", 8_625),
+            ("chara/human/c0101/obj/body/b0001/material/v0001/mt_c0101b0001_a.mtrl", 492),
+            ("shader/sm5/shpk/skin.shpk", 0),
+        ];
+        let mut ran = false;
+        for var in ["XIVSIM_GAME_DIR", "XIVSIM_BENCH_GAME_DIR"] {
+            let Ok(dir) = std::env::var(var) else { continue };
+            let Some(root) = crate::locate::game_dir(Path::new(&dir)) else { panic!("{var} is not a game folder") };
+            let sq = SqPack::open(&root.join("sqpack"));
+            for (f, size) in files {
+                let b = sq.read(f).unwrap_or_else(|e| panic!("{var}: {f}: {e}"));
+                assert!(sq.exists(f));
+                if size != 0 {
+                    assert_eq!(b.len(), size, "{var}: {f}");
+                } else {
+                    assert_eq!(&b[..4], b"ShPk", "{var}: {f}");
+                }
+            }
+            ran = true;
+        }
+        if !ran {
+            eprintln!("no game folder given: game-file test skipped");
+        }
     }
 }

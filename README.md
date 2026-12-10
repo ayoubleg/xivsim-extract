@@ -7,6 +7,8 @@ reads them from your `sqpack` folder and writes them next to the pack. The pack 
 - `crates/extract` : the library and the command line (`xivsim-extract`).
 - `crates/extract-gui` : a small window (egui) on top of it (`xivsim-extract-gui`).
 - `docs/tech/extract.md` : how it works (French).
+- `docs/tech/chara-overlay.md` : the `chara-overlay` command, which writes a local pack of the character files of a newer client
+  (English).
 
 ## Build
 

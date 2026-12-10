@@ -146,6 +146,18 @@ pub fn find_game() -> Option<PathBuf> {
 impl Game {
     /// Opens the installation at `given`, else the one [`find_game`] finds.
     pub fn open(given: Option<&Path>) -> Result<Game, String> {
+        let mut g = Game::open_plain(given)?;
+        // the optional overlay (docs/tech/chara-import.md section 20.5): the folders of `XIVSIM_GAME_OVERLAY`, else the private
+        // `chara_8.0` pack when it sits next to the other packs
+        if let Some(o) = crate::overlay::Overlay::from_env_or_pack() {
+            g.sqpack = g.sqpack.with_overlay(o?);
+        }
+        Ok(g)
+    }
+
+    /// The installation alone: no overlay, not the one of the environment nor the `chara_8.0` pack. What the extraction of game files
+    /// into a pack must read.
+    pub fn open_plain(given: Option<&Path>) -> Result<Game, String> {
         let root = match given {
             Some(g) => game_dir(g).ok_or_else(|| crate::i18n::ta("err-no-game-there", &[("path", g.display().to_string()), ("example", example())]))?,
             None => find_game().ok_or_else(|| crate::i18n::t("err-no-game"))?,
@@ -153,6 +165,14 @@ impl Game {
         let version = std::fs::read_to_string(root.join("ffxivgame.ver")).map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into());
         let sqpack = SqPack::open(&root.join("sqpack"));
         Ok(Game { root, version, sqpack })
+    }
+
+    /// Opens the installation at `given` with `overlay` laid over it (the explicit form of the environment variable).
+    pub fn open_with_overlay(given: Option<&Path>, overlay: &Path) -> Result<Game, String> {
+        let mut g = Game::open(given)?;
+        let root = g.root.join("sqpack");
+        g.sqpack = SqPack::open(&root).with_overlay(crate::overlay::Overlay::open(overlay)?);
+        Ok(g)
     }
 }
 
