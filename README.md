@@ -1,4 +1,9 @@
-# xivsim-extract
+# XIVSim · Local pack extractor
+
+[Downloads](https://github.com/ayoubleg/xivsim-extract/releases/latest) · [Simulator](https://github.com/ayoubleg/xivsim) · [Contributing](AGENTS.md)
+
+Choose the graphical application for a guided setup or the command line for a repeatable local workflow.
+Keep the extracted files on your own machine.
 
 Completes a public [xivsim](https://github.com/ayoubleg/xivsim) pack with the game files of **your own** FINAL FANTASY XIV
 installation. A public pack contains no game file, only the list of the files it needs (path, size, SHA-256); the extractor

@@ -1,0 +1,52 @@
+name: Extractor release candidates
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            suffix: .exe
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            suffix: -linux
+          - os: macos-15
+            target: aarch64-apple-darwin
+            suffix: -macos-arm64
+          - os: macos-15
+            target: x86_64-apple-darwin
+            suffix: -macos-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile GUI and command line
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          rustup target add "$TARGET"
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/extract"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export RUSTFLAGS="--remap-path-prefix=$USERPROFILE=/build --remap-path-prefix=$GITHUB_WORKSPACE=/extract"
+          fi
+          cargo build --locked --release --workspace --target "$TARGET"
+          mkdir out
+          for name in xivsim-extract xivsim-extract-gui; do
+            src="target/$TARGET/release/$name"
+            if [[ "$RUNNER_OS" == Windows ]]; then src="$src.exe"; fi
+            cp "$src" "out/$name$SUFFIX"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extractor-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7

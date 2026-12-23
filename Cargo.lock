@@ -3199,7 +3199,7 @@ dependencies = [
 [[package]]
 name = "xivsim-pack"
 version = "0.0.1"
-source = "git+https://github.com/ayoubleg/xivsim.git?branch=main#0401794077e3dd162432fc90c598853efc813dec"
+source = "git+https://github.com/ayoubleg/xivsim.git?branch=main#161e99918079405f6abdc776356f8c1129b6864f"
 dependencies = [
  "crc32fast",
  "fluent-bundle",
@@ -3219,7 +3219,7 @@ dependencies = [
 [[package]]
 name = "xivsim-sim-core"
 version = "0.0.1"
-source = "git+https://github.com/ayoubleg/xivsim.git?branch=main#0401794077e3dd162432fc90c598853efc813dec"
+source = "git+https://github.com/ayoubleg/xivsim.git?branch=main#161e99918079405f6abdc776356f8c1129b6864f"
 dependencies = [
  "serde",
  "serde_json",
